@@ -25,11 +25,14 @@
             <h2>管理者モード</h2>
             <p id="adminStatus">閲覧モード</p>
           </div>
-          <form id="adminForm" class="admin-form">
-            <input id="adminPasswordInput" type="password" autocomplete="current-password" placeholder="管理パスワード" aria-label="管理パスワード" />
-            <button type="submit" id="adminLoginButton">ログイン</button>
-            <button type="button" class="ghost-button" id="adminLogoutButton">ログアウト</button>
-          </form>
+          <div class="admin-stack">
+            <form id="adminForm" class="admin-form">
+              <input id="adminPasswordInput" type="password" autocomplete="current-password" placeholder="管理パスワード" aria-label="管理パスワード" />
+              <button type="submit" id="adminLoginButton">ログイン</button>
+              <button type="button" class="ghost-button" id="adminLogoutButton">ログアウト</button>
+            </form>
+            <p id="adminMessage" class="admin-message" role="status"></p>
+          </div>
         </section>
 
         <section class="board-panel" aria-label="ランキングページ">

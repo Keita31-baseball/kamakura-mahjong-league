@@ -134,11 +134,23 @@ h2 {
   font-weight: 700;
 }
 
+.admin-stack {
+  display: grid;
+  gap: 8px;
+}
+
 .admin-form {
   display: grid;
   grid-template-columns: minmax(180px, 260px) 92px 112px;
   gap: 10px;
   align-items: center;
+}
+
+.admin-message {
+  min-height: 22px;
+  color: var(--danger);
+  font-weight: 700;
+  text-align: right;
 }
 
 .admin-form button {
@@ -451,6 +463,10 @@ tbody tr:last-child td {
 
   .admin-form {
     grid-template-columns: 1fr 92px 112px;
+  }
+
+  .admin-message {
+    text-align: left;
   }
 
   .settings-panel {

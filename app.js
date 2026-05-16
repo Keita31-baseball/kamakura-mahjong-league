@@ -37,6 +37,7 @@ const els = {
   adminStatus: document.querySelector("#adminStatus"),
   adminLoginButton: document.querySelector("#adminLoginButton"),
   adminLogoutButton: document.querySelector("#adminLogoutButton"),
+  adminMessage: document.querySelector("#adminMessage"),
   boardSelect: document.querySelector("#boardSelect"),
   boardForm: document.querySelector("#boardForm"),
   boardNameInput: document.querySelector("#boardNameInput"),
@@ -161,6 +162,11 @@ async function saveRemoteState() {
 function setMessage(message, tone = "danger") {
   els.formMessage.textContent = message;
   els.formMessage.style.color = tone === "muted" ? "var(--muted)" : "var(--danger)";
+}
+
+function setAdminMessage(message, tone = "danger") {
+  els.adminMessage.textContent = message;
+  els.adminMessage.style.color = tone === "muted" ? "var(--muted)" : "var(--danger)";
 }
 
 function syncSettingsInputs() {
@@ -419,20 +425,31 @@ async function loginAdmin(event) {
 
   if (response.status === 401) {
     adminPassword = "";
-    setMessage("管理パスワードが違います。", "danger");
+    setAdminMessage("管理パスワードが違います。", "danger");
     render();
     return;
   }
 
   if (!response.ok) {
-    setMessage("管理者ログインに失敗しました。", "danger");
+    let errorMessage = "管理者ログインに失敗しました。";
+    try {
+      const body = await response.json();
+      if (body.error === "ADMIN_PASSWORD_NOT_SET") {
+        errorMessage = "CloudflareにADMIN_PASSWORDが設定されていません。";
+      }
+      if (body.error === "D1 binding DB is not configured.") {
+        errorMessage = "CloudflareにDBが接続されていません。";
+      }
+    } catch {}
+    setAdminMessage(errorMessage, "danger");
     return;
   }
 
   isAdmin = true;
   sessionStorage.setItem(ADMIN_PASSWORD_KEY, adminPassword);
   applyState(await response.json());
-  setMessage("管理者モードになりました。", "muted");
+  setAdminMessage("管理者モードになりました。", "muted");
+  setMessage("", "danger");
 }
 
 function logoutAdmin() {

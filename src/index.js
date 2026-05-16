@@ -26,6 +26,10 @@ export default {
     }
 
     if (url.pathname === "/api/state" && request.method === "POST") {
+      if (!env.ADMIN_PASSWORD) {
+        return json({ error: "ADMIN_PASSWORD_NOT_SET" }, 500);
+      }
+
       if (!isAdmin(request, env)) {
         return json({ error: "Unauthorized" }, 401);
       }
