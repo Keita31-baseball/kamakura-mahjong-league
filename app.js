@@ -1,4 +1,4 @@
-const STORAGE_KEY = "kamakura-mahjong-scoreboard";
+const ADMIN_PASSWORD_KEY = "kamakura-mahjong-admin-password";
 
 const defaultMembers = [
   "プレイヤー1",
@@ -8,17 +8,40 @@ const defaultMembers = [
   "プレイヤー5",
 ];
 
-const state = {
-  members: [...defaultMembers],
-  games: [],
-  settings: {
-    returnPoint: 30000,
-    basePoint: 25000,
-    uma: [20, 10, -10, -20],
-  },
+const defaultSettings = {
+  returnPoint: 30000,
+  basePoint: 25000,
+  uma: [20, 10, -10, -20],
 };
 
+const defaultBoard = {
+  id: "default",
+  name: "総合ランキング",
+  members: [...defaultMembers],
+  games: [],
+  settings: { ...defaultSettings },
+};
+
+const state = {
+  boards: [structuredClone(defaultBoard)],
+  activeBoardId: "default",
+};
+
+let adminPassword = sessionStorage.getItem(ADMIN_PASSWORD_KEY) || "";
+let isAdmin = false;
+let isSaving = false;
+
 const els = {
+  adminForm: document.querySelector("#adminForm"),
+  adminPasswordInput: document.querySelector("#adminPasswordInput"),
+  adminStatus: document.querySelector("#adminStatus"),
+  adminLoginButton: document.querySelector("#adminLoginButton"),
+  adminLogoutButton: document.querySelector("#adminLogoutButton"),
+  boardSelect: document.querySelector("#boardSelect"),
+  boardForm: document.querySelector("#boardForm"),
+  boardNameInput: document.querySelector("#boardNameInput"),
+  boardCountLabel: document.querySelector("#boardCountLabel"),
+  deleteBoardButton: document.querySelector("#deleteBoardButton"),
   memberForm: document.querySelector("#memberForm"),
   memberNameInput: document.querySelector("#memberNameInput"),
   memberList: document.querySelector("#memberList"),
@@ -41,50 +64,119 @@ const els = {
   ],
 };
 
-function loadState() {
-  const saved = localStorage.getItem(STORAGE_KEY);
-  if (!saved) return;
+function activeBoard() {
+  return state.boards.find((board) => board.id === state.activeBoardId) || state.boards[0];
+}
 
+async function loadRemoteState() {
+  setMessage("読み込み中です。", "muted");
   try {
-    const parsed = JSON.parse(saved);
-    state.games = Array.isArray(parsed.games) ? parsed.games : [];
-    state.members = normalizeMembers(parsed.members);
-    state.settings = {
-      ...state.settings,
-      ...(parsed.settings || {}),
-      uma: Array.isArray(parsed.settings?.uma) ? parsed.settings.uma : state.settings.uma,
-    };
+    const response = await fetch("/api/state");
+    if (!response.ok) throw new Error("load failed");
+    applyState(await response.json());
+    setMessage("", "danger");
   } catch {
-    localStorage.removeItem(STORAGE_KEY);
+    setMessage("共有データを読み込めません。D1設定を確認してください。", "danger");
   }
 }
 
-function normalizeMembers(savedMembers) {
-  const names = new Set(Array.isArray(savedMembers) ? savedMembers : defaultMembers);
-  state.games.forEach((game) => {
-    game.results?.forEach((result) => names.add(result.name));
-  });
-  return [...names].filter(Boolean);
+function applyState(nextState) {
+  const normalized = normalizeState(nextState);
+  state.boards = normalized.boards;
+  state.activeBoardId = normalized.activeBoardId;
+  syncSettingsInputs();
+  render();
 }
 
-function saveState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+function normalizeState(input) {
+  if (Array.isArray(input?.boards)) {
+    const boards = input.boards.map(normalizeBoard).filter(Boolean);
+    const activeBoardId = boards.some((board) => board.id === input.activeBoardId) ? input.activeBoardId : boards[0]?.id || "default";
+    return { boards: boards.length ? boards : [structuredClone(defaultBoard)], activeBoardId };
+  }
+
+  const migratedBoard = normalizeBoard({
+    ...defaultBoard,
+    members: input?.members,
+    games: input?.games,
+    settings: input?.settings,
+  });
+  return { boards: [migratedBoard], activeBoardId: migratedBoard.id };
+}
+
+function normalizeBoard(board) {
+  if (!board || typeof board !== "object") return null;
+  const games = Array.isArray(board.games) ? board.games : [];
+  const names = new Set(Array.isArray(board.members) ? board.members : defaultMembers);
+  games.forEach((game) => game.results?.forEach((result) => names.add(result.name)));
+
+  return {
+    id: String(board.id || crypto.randomUUID()),
+    name: String(board.name || "ランキング"),
+    members: [...names].filter(Boolean),
+    games,
+    settings: {
+      ...defaultSettings,
+      ...(board.settings || {}),
+      uma: Array.isArray(board.settings?.uma) ? board.settings.uma : defaultSettings.uma,
+    },
+  };
+}
+
+async function saveRemoteState() {
+  if (!isAdmin || isSaving) return false;
+  isSaving = true;
+  setMessage("保存中です。", "muted");
+  renderAdmin();
+
+  try {
+    const response = await fetch("/api/state", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Password": adminPassword,
+      },
+      body: JSON.stringify(state),
+    });
+
+    if (response.status === 401) {
+      logoutAdmin();
+      setMessage("管理パスワードが違います。", "danger");
+      return false;
+    }
+
+    if (!response.ok) throw new Error("save failed");
+    applyState(await response.json());
+    setMessage("保存しました。", "muted");
+    return true;
+  } catch {
+    setMessage("保存に失敗しました。Cloudflareの設定を確認してください。", "danger");
+    return false;
+  } finally {
+    isSaving = false;
+    renderAdmin();
+  }
+}
+
+function setMessage(message, tone = "danger") {
+  els.formMessage.textContent = message;
+  els.formMessage.style.color = tone === "muted" ? "var(--muted)" : "var(--danger)";
 }
 
 function syncSettingsInputs() {
-  els.returnPointInput.value = state.settings.returnPoint;
-  els.basePointInput.value = state.settings.basePoint;
+  const board = activeBoard();
+  els.returnPointInput.value = board.settings.returnPoint;
+  els.basePointInput.value = board.settings.basePoint;
   els.umaInputs.forEach((input, index) => {
-    input.value = state.settings.uma[index] ?? 0;
+    input.value = board.settings.uma[index] ?? 0;
   });
 }
 
 function readSettings() {
-  state.settings.returnPoint = numberFromInput(els.returnPointInput, 30000);
-  state.settings.basePoint = numberFromInput(els.basePointInput, 25000);
-  state.settings.uma = els.umaInputs.map((input) => numberFromInput(input, 0));
-  saveState();
-  render();
+  const board = activeBoard();
+  board.settings.returnPoint = numberFromInput(els.returnPointInput, 30000);
+  board.settings.basePoint = numberFromInput(els.basePointInput, 25000);
+  board.settings.uma = els.umaInputs.map((input) => numberFromInput(input, 0));
 }
 
 function numberFromInput(input, fallback) {
@@ -104,12 +196,13 @@ function pointClass(value) {
 }
 
 function calculateGame(players) {
+  const settings = activeBoard().settings;
   const sorted = [...players].sort((a, b) => b.score - a.score);
   return sorted.map((player, index) => {
     const rank = index + 1;
-    const scorePoint = (player.score - state.settings.returnPoint) / 1000;
-    const oka = rank === 1 ? ((state.settings.returnPoint - state.settings.basePoint) * 4) / 1000 : 0;
-    const point = scorePoint + oka + (state.settings.uma[index] ?? 0);
+    const scorePoint = (player.score - settings.returnPoint) / 1000;
+    const oka = rank === 1 ? ((settings.returnPoint - settings.basePoint) * 4) / 1000 : 0;
+    const point = scorePoint + oka + (settings.uma[index] ?? 0);
     return {
       ...player,
       rank,
@@ -129,7 +222,9 @@ function readPlayers() {
 }
 
 function validatePlayers(players) {
-  if (state.members.length < 4) return "メンバーを4人以上登録してください。";
+  const board = activeBoard();
+  if (!isAdmin) return "入力するには管理者ログインが必要です。";
+  if (board.members.length < 4) return "メンバーを4人以上登録してください。";
   if (players.some((player) => !player.name)) return "半荘に出る4人を選んでください。";
   if (players.some((player) => !Number.isFinite(player.score))) return "点数を4人分入力してください。";
 
@@ -143,9 +238,10 @@ function validatePlayers(players) {
 }
 
 function buildStandings() {
+  const board = activeBoard();
   const players = new Map();
 
-  state.members.forEach((name) => {
+  board.members.forEach((name) => {
     players.set(name, {
       name,
       totalPoint: 0,
@@ -154,7 +250,7 @@ function buildStandings() {
     });
   });
 
-  state.games.forEach((game) => {
+  board.games.forEach((game) => {
     game.results.forEach((result) => {
       const current = players.get(result.name) || {
         name: result.name,
@@ -179,30 +275,66 @@ function buildStandings() {
 }
 
 function render() {
+  renderAdmin();
+  renderBoards();
   renderMembers();
   renderPlayerSelects();
   renderTotalLabel();
   renderStandings();
   renderHistory();
-  els.gameCountLabel.textContent = `${state.games.length} 半荘`;
+  els.gameCountLabel.textContent = `${activeBoard().games.length} 半荘`;
+}
+
+function renderAdmin() {
+  els.adminStatus.textContent = isAdmin ? "管理者モード" : "閲覧モード";
+  els.adminPasswordInput.value = isAdmin ? "********" : "";
+  els.adminLoginButton.disabled = isAdmin;
+  els.adminLogoutButton.disabled = !isAdmin;
+
+  const writeControls = [
+    els.boardNameInput,
+    ...els.boardForm.querySelectorAll("button"),
+    els.deleteBoardButton,
+    els.memberNameInput,
+    ...els.memberForm.querySelectorAll("button"),
+    ...els.form.querySelectorAll("select, input, button"),
+    els.resetButton,
+    els.returnPointInput,
+    els.basePointInput,
+    ...els.umaInputs,
+  ];
+
+  writeControls.forEach((control) => {
+    control.disabled = !isAdmin || isSaving;
+  });
+
+  els.deleteBoardButton.disabled = !isAdmin || isSaving || state.boards.length <= 1;
+}
+
+function renderBoards() {
+  els.boardCountLabel.textContent = `${state.boards.length} ページ`;
+  els.boardSelect.innerHTML = state.boards.map((board) => `<option value="${escapeHtml(board.id)}">${escapeHtml(board.name)}</option>`).join("");
+  els.boardSelect.value = activeBoard().id;
 }
 
 function renderMembers() {
-  els.memberCountLabel.textContent = `${state.members.length} 人`;
-  els.memberList.innerHTML = state.members.map((name) => `
+  const board = activeBoard();
+  els.memberCountLabel.textContent = `${board.members.length} 人`;
+  els.memberList.innerHTML = board.members.map((name) => `
     <span class="member-chip">
       ${escapeHtml(name)}
-      <button type="button" data-member-name="${escapeHtml(name)}" aria-label="${escapeHtml(name)}を削除">×</button>
+      <button type="button" data-member-name="${escapeHtml(name)}" aria-label="${escapeHtml(name)}を削除" ${isAdmin ? "" : "disabled"}>x</button>
     </span>
   `).join("");
 }
 
 function renderPlayerSelects() {
+  const board = activeBoard();
   const selects = [...els.form.querySelectorAll('select[name="name"]')];
   selects.forEach((select, index) => {
-    const selected = select.value || state.members[index] || "";
-    select.innerHTML = state.members.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
-    select.value = state.members.includes(selected) ? selected : state.members[index] || "";
+    const selected = select.value || board.members[index] || "";
+    select.innerHTML = board.members.map((name) => `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`).join("");
+    select.value = board.members.includes(selected) ? selected : board.members[index] || "";
   });
 }
 
@@ -232,13 +364,14 @@ function renderStandings() {
 }
 
 function renderHistory() {
-  if (state.games.length === 0) {
+  const board = activeBoard();
+  if (board.games.length === 0) {
     els.historyList.innerHTML = `<div class="empty-state">まだ履歴はありません。</div>`;
     return;
   }
 
-  els.historyList.innerHTML = [...state.games].reverse().map((game, reverseIndex) => {
-    const index = state.games.length - 1 - reverseIndex;
+  els.historyList.innerHTML = [...board.games].reverse().map((game, reverseIndex) => {
+    const index = board.games.length - 1 - reverseIndex;
     const rows = game.results.map((result) => `
       <div class="history-row">
         <strong>${result.rank}位</strong>
@@ -252,7 +385,7 @@ function renderHistory() {
       <article class="history-item">
         <div class="history-head">
           <span>${game.title}</span>
-          <button type="button" data-delete-index="${index}" aria-label="${game.title}を削除">×</button>
+          <button type="button" data-delete-index="${index}" aria-label="${game.title}を削除" ${isAdmin ? "" : "disabled"}>x</button>
         </div>
         ${rows}
       </article>
@@ -269,64 +402,151 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function addMember(event) {
+async function loginAdmin(event) {
   event.preventDefault();
-  const name = els.memberNameInput.value.trim();
-  if (!name) return;
+  const password = els.adminPasswordInput.value.trim();
+  if (!password || password === "********") return;
 
-  if (state.members.includes(name)) {
-    els.formMessage.textContent = "そのメンバーは登録済みです。";
+  adminPassword = password;
+  const response = await fetch("/api/state", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Password": adminPassword,
+    },
+    body: JSON.stringify(state),
+  });
+
+  if (response.status === 401) {
+    adminPassword = "";
+    setMessage("管理パスワードが違います。", "danger");
+    render();
     return;
   }
 
-  state.members.push(name);
-  els.memberNameInput.value = "";
-  els.formMessage.textContent = "";
-  saveState();
+  if (!response.ok) {
+    setMessage("管理者ログインに失敗しました。", "danger");
+    return;
+  }
+
+  isAdmin = true;
+  sessionStorage.setItem(ADMIN_PASSWORD_KEY, adminPassword);
+  applyState(await response.json());
+  setMessage("管理者モードになりました。", "muted");
+}
+
+function logoutAdmin() {
+  isAdmin = false;
+  adminPassword = "";
+  sessionStorage.removeItem(ADMIN_PASSWORD_KEY);
   render();
 }
 
-function deleteMember(name) {
-  const appeared = state.games.some((game) => game.results.some((result) => result.name === name));
+function switchBoard() {
+  state.activeBoardId = els.boardSelect.value;
+  syncSettingsInputs();
+  render();
+}
+
+async function addBoard(event) {
+  event.preventDefault();
+  if (!isAdmin) return setMessage("ページ追加には管理者ログインが必要です。", "danger");
+
+  const name = els.boardNameInput.value.trim();
+  if (!name) return;
+
+  const current = activeBoard();
+  const board = {
+    id: crypto.randomUUID(),
+    name,
+    members: [...current.members],
+    games: [],
+    settings: structuredClone(current.settings),
+  };
+
+  state.boards.push(board);
+  state.activeBoardId = board.id;
+  els.boardNameInput.value = "";
+  await saveRemoteState();
+}
+
+async function deleteBoard() {
+  if (!isAdmin) return setMessage("ページ削除には管理者ログインが必要です。", "danger");
+  if (state.boards.length <= 1) return;
+
+  const board = activeBoard();
+  if (!confirm(`${board.name} を削除しますか？`)) return;
+
+  state.boards = state.boards.filter((item) => item.id !== board.id);
+  state.activeBoardId = state.boards[0].id;
+  syncSettingsInputs();
+  await saveRemoteState();
+}
+
+async function addMember(event) {
+  event.preventDefault();
+  if (!isAdmin) return setMessage("メンバー追加には管理者ログインが必要です。", "danger");
+
+  const board = activeBoard();
+  const name = els.memberNameInput.value.trim();
+  if (!name) return;
+
+  if (board.members.includes(name)) {
+    setMessage("そのメンバーは登録済みです。", "danger");
+    return;
+  }
+
+  board.members.push(name);
+  els.memberNameInput.value = "";
+  await saveRemoteState();
+}
+
+async function deleteMember(name) {
+  if (!isAdmin) return setMessage("メンバー削除には管理者ログインが必要です。", "danger");
+
+  const board = activeBoard();
+  const appeared = board.games.some((game) => game.results.some((result) => result.name === name));
   if (appeared && !confirm(`${name} は履歴に残っています。参加メンバーから外しますか？`)) return;
 
-  state.members = state.members.filter((member) => member !== name);
-  saveState();
-  render();
+  board.members = board.members.filter((member) => member !== name);
+  await saveRemoteState();
 }
 
-function addGame(event) {
+async function addGame(event) {
   event.preventDefault();
+  if (!isAdmin) return setMessage("半荘追加には管理者ログインが必要です。", "danger");
+
+  const board = activeBoard();
   readSettings();
 
   const players = readPlayers();
   const message = validatePlayers(players);
   if (message) {
-    els.formMessage.textContent = message;
+    setMessage(message, "danger");
     renderTotalLabel();
     return;
   }
 
   const results = calculateGame(players);
-  state.games.push({
+  board.games.push({
     id: crypto.randomUUID(),
-    title: `${state.games.length + 1}半荘目`,
+    title: `${board.games.length + 1}半荘目`,
     createdAt: new Date().toISOString(),
     results,
   });
 
-  els.formMessage.textContent = "";
-  saveState();
-  render();
+  await saveRemoteState();
 }
 
-function deleteGame(index) {
-  state.games.splice(index, 1);
-  state.games.forEach((game, gameIndex) => {
+async function deleteGame(index) {
+  if (!isAdmin) return setMessage("履歴削除には管理者ログインが必要です。", "danger");
+
+  const board = activeBoard();
+  board.games.splice(index, 1);
+  board.games.forEach((game, gameIndex) => {
     game.title = `${gameIndex + 1}半荘目`;
   });
-  saveState();
-  render();
+  await saveRemoteState();
 }
 
 function exportCsv() {
@@ -342,23 +562,35 @@ function exportCsv() {
     ]);
   });
 
+  const boardName = activeBoard().name.replace(/[\\/:*?"<>|]/g, "_");
   const csv = rows.map((row) => row.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\n");
   const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "mahjong-standings.csv";
+  link.download = `${boardName}-standings.csv`;
   link.click();
   URL.revokeObjectURL(url);
 }
 
-function resetAll() {
-  if (!confirm("すべての半荘履歴を削除しますか？")) return;
-  state.games = [];
-  saveState();
-  render();
+async function resetAll() {
+  if (!isAdmin) return setMessage("リセットには管理者ログインが必要です。", "danger");
+  if (!confirm("このページの半荘履歴を削除しますか？")) return;
+  activeBoard().games = [];
+  await saveRemoteState();
 }
 
+async function updateSettings() {
+  if (!isAdmin) return;
+  readSettings();
+  await saveRemoteState();
+}
+
+els.adminForm.addEventListener("submit", loginAdmin);
+els.adminLogoutButton.addEventListener("click", logoutAdmin);
+els.boardSelect.addEventListener("change", switchBoard);
+els.boardForm.addEventListener("submit", addBoard);
+els.deleteBoardButton.addEventListener("click", deleteBoard);
 els.memberForm.addEventListener("submit", addMember);
 els.memberList.addEventListener("click", (event) => {
   const button = event.target.closest("[data-member-name]");
@@ -375,12 +607,16 @@ els.historyList.addEventListener("click", (event) => {
 });
 
 [els.returnPointInput, els.basePointInput, ...els.umaInputs].forEach((input) => {
-  input.addEventListener("change", readSettings);
+  input.addEventListener("change", updateSettings);
 });
 
 els.exportButton.addEventListener("click", exportCsv);
 els.resetButton.addEventListener("click", resetAll);
 
-loadState();
+if (adminPassword) {
+  isAdmin = true;
+}
+
 syncSettingsInputs();
 render();
+loadRemoteState();

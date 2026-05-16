@@ -20,6 +20,33 @@
           </div>
         </div>
 
+        <section class="admin-panel" aria-label="管理者ログイン">
+          <div>
+            <h2>管理者モード</h2>
+            <p id="adminStatus">閲覧モード</p>
+          </div>
+          <form id="adminForm" class="admin-form">
+            <input id="adminPasswordInput" type="password" autocomplete="current-password" placeholder="管理パスワード" aria-label="管理パスワード" />
+            <button type="submit" id="adminLoginButton">ログイン</button>
+            <button type="button" class="ghost-button" id="adminLogoutButton">ログアウト</button>
+          </form>
+        </section>
+
+        <section class="board-panel" aria-label="ランキングページ">
+          <div>
+            <h2>ランキングページ</h2>
+            <p id="boardCountLabel">1 ページ</p>
+          </div>
+          <div class="board-controls">
+            <select id="boardSelect" aria-label="ランキングページを選択"></select>
+            <form id="boardForm" class="board-form">
+              <input id="boardNameInput" type="text" placeholder="例: 2026年5月" aria-label="追加するランキングページ名" />
+              <button type="submit">追加</button>
+            </form>
+            <button type="button" class="ghost-button danger" id="deleteBoardButton">ページ削除</button>
+          </div>
+        </section>
+
         <section class="settings-panel" aria-label="集計設定">
           <label>
             <span>返し点</span>
