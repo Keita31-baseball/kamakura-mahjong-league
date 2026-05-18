@@ -19,8 +19,11 @@ export default {
 
     if (url.pathname === "/api/state" && request.method === "GET") {
       try {
-        return json(await readState(env));
+        return json(await readState(env, request));
       } catch (error) {
+        if (error instanceof UnauthorizedRoomError) {
+          return json({ error: "ROOM_UNAUTHORIZED" }, 401);
+        }
         return json({ error: error.message }, 500);
       }
     }
@@ -36,9 +39,12 @@ export default {
 
       try {
         const nextState = sanitizeState(await request.json());
-        await writeState(env, nextState);
+        await writeState(env, request, nextState);
         return json(nextState);
       } catch (error) {
+        if (error instanceof UnauthorizedRoomError) {
+          return json({ error: "ROOM_UNAUTHORIZED" }, 401);
+        }
         return json({ error: error.message }, 500);
       }
     }
@@ -47,26 +53,40 @@ export default {
   },
 };
 
-async function readState(env) {
+async function readState(env, request) {
   assertDatabase(env);
   await ensureSchema(env);
 
+  const room = await getRoom(env, request);
+  if (!room.authorized) {
+    throw new UnauthorizedRoomError();
+  }
+
   const row = await env.DB.prepare("SELECT value FROM app_state WHERE key = ?")
-    .bind("league")
+    .bind(room.key)
     .first();
 
   if (!row?.value) {
-    await writeState(env, DEFAULT_STATE);
+    await writeStateForKey(env, room.key, DEFAULT_STATE);
     return DEFAULT_STATE;
   }
 
   return sanitizeState(JSON.parse(row.value));
 }
 
-async function writeState(env, state) {
+async function writeState(env, request, state) {
   assertDatabase(env);
   await ensureSchema(env);
 
+  const room = await getRoom(env, request);
+  if (!room.authorized) {
+    throw new UnauthorizedRoomError();
+  }
+
+  await writeStateForKey(env, room.key, state);
+}
+
+async function writeStateForKey(env, key, state) {
   await env.DB.prepare(`
     INSERT INTO app_state (key, value, updated_at)
     VALUES (?, ?, datetime('now'))
@@ -74,7 +94,7 @@ async function writeState(env, state) {
       value = excluded.value,
       updated_at = excluded.updated_at
   `)
-    .bind("league", JSON.stringify(state))
+    .bind(key, JSON.stringify(state))
     .run();
 }
 
@@ -86,6 +106,47 @@ async function ensureSchema(env) {
       updated_at TEXT NOT NULL
     )
   `).run();
+
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS rooms (
+      name TEXT PRIMARY KEY,
+      passphrase TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    )
+  `).run();
+}
+
+class UnauthorizedRoomError extends Error {}
+
+async function getRoom(env, request) {
+  const name = normalizeRoomName(request.headers.get("X-Room-Name"));
+  const passphrase = String(request.headers.get("X-Room-Passphrase") || "").trim();
+
+  if (!name || !passphrase) {
+    return { authorized: false };
+  }
+
+  const row = await env.DB.prepare("SELECT passphrase FROM rooms WHERE name = ?")
+    .bind(name)
+    .first();
+
+  if (!row) {
+    await env.DB.prepare("INSERT INTO rooms (name, passphrase, created_at) VALUES (?, ?, datetime('now'))")
+      .bind(name, passphrase)
+      .run();
+    return { authorized: true, key: `room:${name}` };
+  }
+
+  return { authorized: row.passphrase === passphrase, key: `room:${name}` };
+}
+
+function normalizeRoomName(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, "-")
+    .replace(/-+/g, "-")
+    .slice(0, 64);
 }
 
 function assertDatabase(env) {

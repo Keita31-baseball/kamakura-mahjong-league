@@ -1,4 +1,6 @@
 const ADMIN_PASSWORD_KEY = "kamakura-mahjong-admin-password";
+const ROOM_KEY = "kamakura-mahjong-room";
+const ROOM_PASSPHRASE_KEY = "kamakura-mahjong-room-passphrase";
 
 const defaultMembers = [
   "プレイヤー1",
@@ -28,10 +30,18 @@ const state = {
 };
 
 let adminPassword = sessionStorage.getItem(ADMIN_PASSWORD_KEY) || "";
+let roomName = localStorage.getItem(ROOM_KEY) || "default";
+let roomPassphrase = sessionStorage.getItem(ROOM_PASSPHRASE_KEY) || "";
+let hasRoomAccess = false;
 let isAdmin = false;
 let isSaving = false;
 
 const els = {
+  roomForm: document.querySelector("#roomForm"),
+  roomNameInput: document.querySelector("#roomNameInput"),
+  roomPassphraseInput: document.querySelector("#roomPassphraseInput"),
+  roomStatus: document.querySelector("#roomStatus"),
+  roomMessage: document.querySelector("#roomMessage"),
   adminForm: document.querySelector("#adminForm"),
   adminPasswordInput: document.querySelector("#adminPasswordInput"),
   adminStatus: document.querySelector("#adminStatus"),
@@ -70,14 +80,21 @@ function activeBoard() {
 }
 
 async function loadRemoteState() {
-  setMessage("読み込み中です。", "muted");
+  setRoomMessage("読み込み中です。", "muted");
   try {
-    const response = await fetch("/api/state");
+    const response = await fetch("/api/state", { headers: roomHeaders() });
+    if (response.status === 401) {
+      hasRoomAccess = false;
+      setRoomMessage("ルーム名か合言葉が違います。", "danger");
+      render();
+      return;
+    }
     if (!response.ok) throw new Error("load failed");
+    hasRoomAccess = true;
     applyState(await response.json());
-    setMessage("", "danger");
+    setRoomMessage("", "danger");
   } catch {
-    setMessage("共有データを読み込めません。D1設定を確認してください。", "danger");
+    setRoomMessage("共有データを読み込めません。D1設定を確認してください。", "danger");
   }
 }
 
@@ -136,6 +153,7 @@ async function saveRemoteState() {
       headers: {
         "Content-Type": "application/json",
         "X-Admin-Password": adminPassword,
+        ...roomHeaders(),
       },
       body: JSON.stringify(state),
     });
@@ -159,6 +177,13 @@ async function saveRemoteState() {
   }
 }
 
+function roomHeaders() {
+  return {
+    "X-Room-Name": roomName,
+    "X-Room-Passphrase": roomPassphrase,
+  };
+}
+
 function setMessage(message, tone = "danger") {
   els.formMessage.textContent = message;
   els.formMessage.style.color = tone === "muted" ? "var(--muted)" : "var(--danger)";
@@ -167,6 +192,11 @@ function setMessage(message, tone = "danger") {
 function setAdminMessage(message, tone = "danger") {
   els.adminMessage.textContent = message;
   els.adminMessage.style.color = tone === "muted" ? "var(--muted)" : "var(--danger)";
+}
+
+function setRoomMessage(message, tone = "danger") {
+  els.roomMessage.textContent = message;
+  els.roomMessage.style.color = tone === "muted" ? "var(--muted)" : "var(--danger)";
 }
 
 function syncSettingsInputs() {
@@ -281,6 +311,7 @@ function buildStandings() {
 }
 
 function render() {
+  renderRoom();
   renderAdmin();
   renderBoards();
   renderMembers();
@@ -291,12 +322,19 @@ function render() {
   els.gameCountLabel.textContent = `${activeBoard().games.length} 半荘`;
 }
 
+function renderRoom() {
+  els.roomNameInput.value = roomName === "default" ? "" : roomName;
+  els.roomPassphraseInput.value = hasRoomAccess && roomPassphrase ? "********" : "";
+  els.roomStatus.textContent = hasRoomAccess ? roomName + " を表示中" : "ルーム未接続";
+}
+
 function renderAdmin() {
   els.adminStatus.textContent = isAdmin ? "管理者モード" : "閲覧モード";
   els.adminPasswordInput.value = isAdmin ? "********" : "";
   els.adminLoginButton.disabled = isAdmin;
   els.adminLogoutButton.disabled = !isAdmin;
 
+  const roomLocked = !hasRoomAccess;
   const writeControls = [
     els.boardNameInput,
     ...els.boardForm.querySelectorAll("button"),
@@ -311,10 +349,10 @@ function renderAdmin() {
   ];
 
   writeControls.forEach((control) => {
-    control.disabled = !isAdmin || isSaving;
+    control.disabled = roomLocked || !isAdmin || isSaving;
   });
 
-  els.deleteBoardButton.disabled = !isAdmin || isSaving || state.boards.length <= 1;
+  els.deleteBoardButton.disabled = roomLocked || !isAdmin || isSaving || state.boards.length <= 1;
 }
 
 function renderBoards() {
@@ -408,6 +446,23 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+async function openRoom(event) {
+  event.preventDefault();
+  const nextRoomName = els.roomNameInput.value.trim();
+  const nextPassphrase = els.roomPassphraseInput.value.trim();
+
+  if (!nextRoomName || !nextPassphrase || nextPassphrase === "********") {
+    setRoomMessage("ルーム名と合言葉を入力してください。", "danger");
+    return;
+  }
+
+  roomName = nextRoomName;
+  roomPassphrase = nextPassphrase;
+  localStorage.setItem(ROOM_KEY, roomName);
+  sessionStorage.setItem(ROOM_PASSPHRASE_KEY, roomPassphrase);
+  await loadRemoteState();
+}
+
 async function loginAdmin(event) {
   event.preventDefault();
   const password = els.adminPasswordInput.value.trim();
@@ -447,6 +502,7 @@ async function loginAdmin(event) {
 
   isAdmin = true;
   sessionStorage.setItem(ADMIN_PASSWORD_KEY, adminPassword);
+  hasRoomAccess = true;
   applyState(await response.json());
   setAdminMessage("管理者モードになりました。", "muted");
   setMessage("", "danger");
@@ -603,6 +659,7 @@ async function updateSettings() {
   await saveRemoteState();
 }
 
+els.roomForm.addEventListener("submit", openRoom);
 els.adminForm.addEventListener("submit", loginAdmin);
 els.adminLogoutButton.addEventListener("click", logoutAdmin);
 els.boardSelect.addEventListener("change", switchBoard);
@@ -636,4 +693,8 @@ if (adminPassword) {
 
 syncSettingsInputs();
 render();
-loadRemoteState();
+if (roomName && roomPassphrase) {
+  loadRemoteState();
+} else {
+  setRoomMessage("ルーム名と合言葉を入力してください。", "muted");
+}

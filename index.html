@@ -20,6 +20,21 @@
           </div>
         </div>
 
+        <section class="room-panel" aria-label="ルームログイン">
+          <div>
+            <h2>ルーム</h2>
+            <p id="roomStatus">未選択</p>
+          </div>
+          <div class="room-stack">
+            <form id="roomForm" class="room-form">
+              <input id="roomNameInput" type="text" autocomplete="username" placeholder="ルーム名" aria-label="ルーム名" />
+              <input id="roomPassphraseInput" type="password" autocomplete="current-password" placeholder="合言葉" aria-label="合言葉" />
+              <button type="submit" id="roomLoginButton">開く</button>
+            </form>
+            <p id="roomMessage" class="room-message" role="status"></p>
+          </div>
+        </section>
+
         <section class="admin-panel" aria-label="管理者ログイン">
           <div>
             <h2>管理者モード</h2>

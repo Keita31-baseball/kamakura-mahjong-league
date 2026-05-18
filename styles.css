@@ -110,6 +110,7 @@ h2 {
   color: var(--danger);
 }
 
+.room-panel,
 .admin-panel,
 .board-panel,
 .settings-panel,
@@ -120,6 +121,7 @@ h2 {
   box-shadow: 0 10px 28px rgba(24, 34, 28, 0.08);
 }
 
+.room-panel,
 .admin-panel {
   display: flex;
   align-items: center;
@@ -128,15 +130,32 @@ h2 {
   padding: 16px 18px;
 }
 
+.room-panel p,
 .admin-panel p {
   margin-top: 4px;
   color: var(--muted);
   font-weight: 700;
 }
 
+.room-stack,
 .admin-stack {
   display: grid;
   gap: 8px;
+}
+
+.room-form {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(160px, 220px) 84px;
+  gap: 10px;
+  align-items: center;
+}
+
+.room-form button {
+  min-height: 42px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 800;
 }
 
 .admin-form {
@@ -146,6 +165,7 @@ h2 {
   align-items: center;
 }
 
+.room-message,
 .admin-message {
   min-height: 22px;
   color: var(--danger);
@@ -448,9 +468,14 @@ tbody tr:last-child td {
 }
 
 @media (max-width: 920px) {
+  .room-panel,
   .admin-panel {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .room-form {
+    grid-template-columns: 1fr 1fr 84px;
   }
 
   .board-panel {
@@ -465,6 +490,7 @@ tbody tr:last-child td {
     grid-template-columns: 1fr 92px 112px;
   }
 
+  .room-message,
   .admin-message {
     text-align: left;
   }
@@ -503,6 +529,7 @@ tbody tr:last-child td {
     padding: 12px;
   }
 
+  .room-form,
   .admin-form {
     grid-template-columns: 1fr;
   }
