@@ -89,12 +89,15 @@ async function loadRemoteState() {
       render();
       return;
     }
-    if (!response.ok) throw new Error("load failed");
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || "load failed");
+    }
     hasRoomAccess = true;
     applyState(await response.json());
     setRoomMessage("", "danger");
-  } catch {
-    setRoomMessage("共有データを読み込めません。D1設定を確認してください。", "danger");
+  } catch (error) {
+    setRoomMessage(formatLoadError(error), "danger");
   }
 }
 
@@ -182,6 +185,15 @@ function roomHeaders() {
     "X-Room-Name": roomName,
     "X-Room-Passphrase": roomPassphrase,
   };
+}
+
+function formatLoadError(error) {
+  const message = String(error && error.message ? error.message : "");
+  if (message === "D1 binding DB is not configured.") return "CloudflareにDBが接続されていません。";
+  if (message === "ROOM_UNAUTHORIZED") return "ルーム名か合言葉が違います。";
+  if (message.includes("no such table") || message.includes("SQLITE")) return "D1の初期化に失敗しました。もう一度開いてください。";
+  if (message) return "読み込みエラー: " + message;
+  return "共有データを読み込めません。";
 }
 
 function setMessage(message, tone = "danger") {

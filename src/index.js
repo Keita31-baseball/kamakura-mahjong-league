@@ -141,12 +141,9 @@ async function getRoom(env, request) {
 }
 
 function normalizeRoomName(value) {
-  return String(value || "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]/g, "-")
-    .replace(/-+/g, "-")
-    .slice(0, 64);
+  const roomName = String(value || "").trim();
+  if (!roomName) return "";
+  return roomName.slice(0, 80);
 }
 
 function assertDatabase(env) {
