@@ -486,13 +486,21 @@ async function loginAdmin(event) {
     headers: {
       "Content-Type": "application/json",
       "X-Admin-Password": adminPassword,
+      ...roomHeaders(),
     },
     body: JSON.stringify(state),
   });
 
   if (response.status === 401) {
     adminPassword = "";
-    setAdminMessage("管理パスワードが違います。", "danger");
+    let errorMessage = "管理パスワードが違います。";
+    try {
+      const body = await response.json();
+      if (body.error === "ROOM_UNAUTHORIZED") {
+        errorMessage = "ルーム名か合言葉が違います。先にルームを開いてください。";
+      }
+    } catch {}
+    setAdminMessage(errorMessage, "danger");
     render();
     return;
   }

@@ -153,8 +153,9 @@ function assertDatabase(env) {
 }
 
 function isAdmin(request, env) {
-  const password = request.headers.get("X-Admin-Password") || "";
-  return Boolean(env.ADMIN_PASSWORD) && password === env.ADMIN_PASSWORD;
+  const password = String(request.headers.get("X-Admin-Password") || "").trim();
+  const configuredPassword = String(env.ADMIN_PASSWORD || "").trim();
+  return Boolean(configuredPassword) && password === configuredPassword;
 }
 
 function sanitizeState(input) {
